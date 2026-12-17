@@ -9,7 +9,7 @@ namespace DesktopPet;
 /// <summary>從 GitHub Releases 檢查並安裝新版；發行檔是含 DesktopPet.exe 與 pets 的 DesktopPet.zip。</summary>
 static class Updater
 {
-    public const string Repo = "AlanHe0509/DesktopPet";
+    public const string Repo = "yotsuki0509/DesktopPet";
     const string AssetName = "DesktopPet.zip";
 
     public static Version Current
