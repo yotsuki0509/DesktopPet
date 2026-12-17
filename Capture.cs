@@ -375,6 +375,14 @@ sealed class NoteForm : Form
         e.Handled = e.SuppressKeyPress = true;
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        // 工作列「關閉所有視窗」一次對每個視窗送 SC_CLOSE；當場關閉會讓其餘視窗的 SC_CLOSE 遺失，所以排到後面再關
+        const int WmSysCommand = 0x112, ScClose = 0xF060;
+        if (m.Msg == WmSysCommand && ((int)m.WParam & 0xFFF0) == ScClose) { BeginInvoke(Close); return; }
+        base.WndProc(ref m);
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         CommitText();
