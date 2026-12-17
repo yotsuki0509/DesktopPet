@@ -164,8 +164,8 @@ sealed class NoteForm : Form
     readonly string file;
     readonly Canvas canvas = new();
     readonly ScrollPanel scroller = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.FromArgb(64, 64, 64) };
-    readonly ToolStrip bar = new() { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 3, 6, 3) };
-    readonly ToolStripLabel status = new() { Alignment = ToolStripItemAlignment.Right };
+    readonly ToolStrip bar = new() { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 3, 6, 3), LayoutStyle = ToolStripLayoutStyle.Flow };
+    readonly Label status = new() { Dock = DockStyle.Bottom, AutoSize = false, Padding = new Padding(6, 3, 6, 3) };
     readonly List<ToolStripButton> toolButtons = [], colorButtons = [];
     readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 800 };
     readonly Stack<List<Mark>> undo = new();
@@ -199,12 +199,16 @@ sealed class NoteForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.Manual;
         KeyPreview = true;
-        MinimumSize = new Size(560, 300);
+        MinimumSize = new Size(300, 200);
 
         BuildToolbar();
         scroller.Controls.Add(canvas);
         Controls.Add(scroller);
         Controls.Add(bar);
+        Controls.Add(status);
+        status.TextChanged += (_, _) => FitStatus();
+        status.Resize += (_, _) => FitStatus();
+        scroller.Resize += (_, _) => CenterCanvas();
 
         canvas.Paint += (_, e) => Draw(e.Graphics, true);
         canvas.MouseDown += CanvasDown;
@@ -291,7 +295,6 @@ sealed class NoteForm : Form
         AddButton("複製", "Ctrl+C，複製整張圖", Copy);
         AddButton("開啟資料夾", "", OpenFolder);
         AddButton("刪除這張", "", Delete);
-        bar.Items.Add(status);
     }
 
     void AddButton(string text, string tip, Action click)
@@ -307,11 +310,18 @@ sealed class NoteForm : Form
     {
         base.OnLoad(e);
         ResizeCanvas();
+        status.Text = $"已複製到剪貼簿　已自動存檔 {DateTime.Now:HH:mm:ss}　{Path.GetFileName(file)}"; // 先放同長度文字，視窗高度才算得準
         var wa = Screen.FromRectangle(near).WorkingArea;
         var extra = Size - ClientSize;
-        int scroll = SystemInformation.VerticalScrollBarWidth + 4;
-        var want = new Size(canvas.Width + extra.Width + scroll, canvas.Height + bar.Height + extra.Height + scroll);
-        Size = new Size(Math.Clamp(want.Width, MinimumSize.Width, wa.Width * 9 / 10), Math.Clamp(want.Height, MinimumSize.Height, wa.Height * 9 / 10));
+        int maxW = wa.Width * 9 / 10, maxH = wa.Height * 9 / 10;
+        // 視窗貼齊截圖；工具列放不下就換行，只有超出螢幕才留捲軸的位置
+        int w = Math.Clamp(canvas.Width + extra.Width, MinimumSize.Width, maxW);
+        Size = new Size(w, Height);
+        PerformLayout();
+        int h = canvas.Height + bar.Height + status.Height + extra.Height;
+        if (h > maxH) w = Math.Min(w + SystemInformation.VerticalScrollBarWidth, maxW);
+        if (canvas.Width + extra.Width > maxW) h += SystemInformation.HorizontalScrollBarHeight;
+        Size = new Size(w, Math.Clamp(h, MinimumSize.Height, maxH));
         Location = new Point(wa.X + (wa.Width - Width) / 2, wa.Y + (wa.Height - Height) / 2);
     }
 
@@ -331,7 +341,24 @@ sealed class NoteForm : Form
     void ResizeCanvas()
     {
         canvas.Size = CanvasSize;
+        CenterCanvas();
         canvas.Invalidate();
+    }
+
+    /// <summary>截圖比視窗窄時置中（窄到工具列放不下的極小截圖才會發生）。</summary>
+    void CenterCanvas()
+    {
+        int free = scroller.ClientSize.Width - canvas.Width;
+        canvas.Left = free > 0 ? free / 2 : scroller.AutoScrollPosition.X;
+    }
+
+    /// <summary>狀態文字依寬度換行，不截斷。</summary>
+    void FitStatus()
+    {
+        int w = Math.Max(1, status.ClientSize.Width - status.Padding.Horizontal);
+        int h = TextRenderer.MeasureText(status.Text == "" ? " " : status.Text, status.Font, new Size(w, 0), TextFormatFlags.WordBreak).Height;
+        int want = h + status.Padding.Vertical;
+        if (status.Height != want) status.Height = want;
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
