@@ -64,21 +64,24 @@ public class PetForm : Form
 
     // ---- 顯示／隱藏 ----
 
-    const int ToggleId = 1, CaptureId = 2;
+    const int ToggleId = 1, CaptureId = 2, TranslateId = 3;
+    static readonly int[] HotkeyIds = [ToggleId, CaptureId, TranslateId];
     readonly Dictionary<int, KeyHook> keyHooks = [];
     readonly HashSet<int> activeHotkeys = [];
 
-    Hotkey HotkeyOf(int id) => id == ToggleId ? cfg.ToggleHotkey : cfg.CaptureHotkey;
-    int IdOf(Hotkey k) => ReferenceEquals(k, cfg.CaptureHotkey) ? CaptureId : ToggleId;
+    Hotkey HotkeyOf(int id) => id switch { ToggleId => cfg.ToggleHotkey, CaptureId => cfg.CaptureHotkey, _ => cfg.TranslateHotkey };
+    int IdOf(Hotkey k) => HotkeyIds.First(id => ReferenceEquals(HotkeyOf(id), k));
     public bool HotkeyActive(Hotkey k) => activeHotkeys.Contains(IdOf(k));
     public bool HotkeyOverrides(Hotkey k) => keyHooks.ContainsKey(IdOf(k));
-    public bool HotkeysDuplicated => cfg.CaptureHotkey.VirtualKey != null
-        && cfg.CaptureHotkey.ToString() == cfg.ToggleHotkey.ToString();
+    /// <summary>和排在前面的某組快捷鍵相同（重複時只保留前面那組）。</summary>
+    public bool HotkeyDuplicated(Hotkey k) => k.VirtualKey != null
+        && HotkeyIds.TakeWhile(id => id != IdOf(k)).Any(id => HotkeyOf(id).ToString() == k.ToString());
 
     void RunHotkey(int id)
     {
         if (id == ToggleId) SetShown(!Visible);
-        else StartCapture();
+        else if (id == CaptureId) StartCapture();
+        else TranslateSelection();
     }
 
     public void ApplyHotkeys()
@@ -86,10 +89,9 @@ public class PetForm : Form
         foreach (var h in keyHooks.Values) h.Dispose();
         keyHooks.Clear();
         activeHotkeys.Clear();
-        foreach (var id in new[] { ToggleId, CaptureId })
+        foreach (var id in HotkeyIds)
         {
-            // 兩組設成一樣時只保留顯示／隱藏
-            var k = id == CaptureId && HotkeysDuplicated ? new Hotkey { Key = "" } : HotkeyOf(id);
+            var k = HotkeyDuplicated(HotkeyOf(id)) ? new Hotkey { Key = "" } : HotkeyOf(id);
             if (Native.SetHotkey(Handle, id, k)) { activeHotkeys.Add(id); continue; }
             if (k.VirtualKey is not { } vk) continue;
             var hook = new KeyHook(k, vk, () => BeginInvoke(() => RunHotkey(id)));
@@ -101,6 +103,7 @@ public class PetForm : Form
     {
         base.OnHandleCreated(e);
         ApplyHotkeys();
+        ApplyDoubleCopy();
     }
 
     protected override void WndProc(ref Message m)
@@ -108,6 +111,67 @@ public class PetForm : Form
         const int WmHotkey = 0x312;
         if (m.Msg == WmHotkey) RunHotkey((int)m.WParam);
         else base.WndProc(ref m);
+    }
+
+    // ---- 翻譯 ----
+
+    DoubleCopyHook? doubleCopy;
+    TranslateForm? translateForm;
+
+    public bool DoubleCopyActive => doubleCopy?.Active == true;
+
+    public void ApplyDoubleCopy()
+    {
+        doubleCopy?.Dispose();
+        doubleCopy = cfg.TranslateDoubleCopy ? new DoubleCopyHook(seq => BeginInvoke(() => TranslateClipboard(seq))) : null;
+    }
+
+    /// <summary>連按兩下 Ctrl+C：文字已經被複製，直接讀剪貼簿。</summary>
+    async void TranslateClipboard(uint seqBefore)
+    {
+        if (ActiveForm != null) return; // 在本程式的視窗裡複製時不翻譯
+        for (int i = 0; i < 25 && Native.GetClipboardSequenceNumber() == seqBefore; i++)
+            await Task.Delay(20);
+        if (Native.GetClipboardSequenceNumber() == seqBefore) return; // 沒複製到東西時，不拿剪貼簿裡的舊內容去翻
+        await Task.Delay(100); // 等第二次複製寫完剪貼簿
+        if (await ReadClipboardText() is not { } text) return;
+        Native.Tap((Keys)0xFF, false); // 無作用的鍵，讓翻譯視窗能出現在最前面
+        Native.Tap((Keys)0xFF, true);
+        ShowTranslate(text);
+    }
+
+    /// <summary>翻譯快捷鍵：等放開修飾鍵後代按 Ctrl+C 複製選取的文字。</summary>
+    async void TranslateSelection()
+    {
+        for (int i = 0; i < 100 && (Native.KeyDown(Keys.ControlKey) || Native.KeyDown(Keys.Menu) || Native.KeyDown(Keys.ShiftKey)
+            || Native.KeyDown(Keys.LWin) || Native.KeyDown(Keys.RWin)); i++)
+            await Task.Delay(20);
+        uint before = Native.GetClipboardSequenceNumber();
+        Native.Tap(Keys.ControlKey, false);
+        Native.Tap(Keys.C, false);
+        Native.Tap(Keys.C, true);
+        Native.Tap(Keys.ControlKey, true);
+        for (int i = 0; i < 25 && Native.GetClipboardSequenceNumber() == before; i++)
+            await Task.Delay(20);
+        bool copied = Native.GetClipboardSequenceNumber() != before;
+        ShowTranslate(copied ? await ReadClipboardText() ?? "" : "");
+    }
+
+    static async Task<string?> ReadClipboardText()
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            try { return Clipboard.ContainsText() ? Clipboard.GetText() : null; }
+            catch (System.Runtime.InteropServices.ExternalException) { await Task.Delay(50); } // 剪貼簿被其他程式占用中
+        }
+        return null;
+    }
+
+    void ShowTranslate(string text)
+    {
+        if (translateForm == null || translateForm.IsDisposed) translateForm = new TranslateForm(cfg);
+        translateForm.Translate(text);
+        if (Visible) Play(Wave);
     }
 
     // ---- 截圖筆記 ----

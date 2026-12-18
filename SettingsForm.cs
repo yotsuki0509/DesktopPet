@@ -30,6 +30,7 @@ public class SettingsForm : Form
         tabs.TabPages.Add(LookPage());
         tabs.TabPages.Add(ShortcutPage());
         tabs.TabPages.Add(CapturePage());
+        tabs.TabPages.Add(TranslatePage());
         Controls.Add(tabs);
     }
 
@@ -99,7 +100,7 @@ public class SettingsForm : Form
         {
             bool ok = pet.HotkeyActive(hk);
             status.Text = hk.Key == "" ? "已停用" : hk.VirtualKey == null ? "需勾選 Win、Ctrl 或 Alt"
-                : !ok && pet.HotkeysDuplicated ? "和另一組快捷鍵重複"
+                : !ok && pet.HotkeyDuplicated(hk) ? "和另一組快捷鍵重複"
                 : !ok ? "無法使用，請換一組" : pet.HotkeyOverrides(hk) ? "已生效（取代原有功能）" : "已生效";
             status.ForeColor = hk.Key == "" || ok ? SystemColors.ControlText : Color.IndianRed;
         }
@@ -181,6 +182,41 @@ public class SettingsForm : Form
         t.Controls.Add(help);
         t.SetColumnSpan(help, 3);
         return new TabPage("截圖筆記") { Controls = { t } };
+    }
+
+    // ---- 翻譯 ----
+
+    TabPage TranslatePage()
+    {
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(14) };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var dbl = new CheckBox { Text = "連按兩下 Ctrl+C 翻譯選取的文字", Checked = cfg.TranslateDoubleCopy, AutoSize = true, Margin = new Padding(6, 5, 3, 5) };
+        var dblStatus = new Label { AutoSize = true, Margin = new Padding(10, 6, 3, 5), ForeColor = Color.IndianRed };
+        void ShowDbl() => dblStatus.Text = cfg.TranslateDoubleCopy && !pet.DoubleCopyActive ? "無法啟用" : "";
+        dbl.CheckedChanged += (_, _) => { cfg.TranslateDoubleCopy = dbl.Checked; pet.ApplyDoubleCopy(); cfg.Save(); ShowDbl(); };
+        ShowDbl();
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        row.Controls.Add(dbl);
+        row.Controls.Add(dblStatus);
+        t.Controls.Add(row);
+        t.SetColumnSpan(row, 3);
+
+        HotkeyRow(t, "翻譯快捷鍵", cfg.TranslateHotkey);
+
+        var help = new Label
+        {
+            AutoSize = true, Margin = new Padding(3, 14, 3, 3), MaximumSize = new Size(LogicalToDeviceUnits(680), 0),
+            Text = "選取文字後連按兩下 Ctrl+C（或按翻譯快捷鍵），會在滑鼠旁跳出翻譯視窗。預設自動判斷：中文翻成英文、其他語言翻成繁體中文，"
+                + "可在翻譯視窗改成固定語言；原文可以修改，按 Ctrl+Enter 重新翻譯，按 Esc 關閉。\n\n"
+                + "翻譯透過 Google 翻譯，文字會傳送到 Google 的伺服器，公司機密內容請勿使用。"
+                + "兩種方式都不想用時，取消上方勾選並把快捷鍵設為「不使用」。",
+        };
+        t.Controls.Add(help);
+        t.SetColumnSpan(help, 3);
+        return new TabPage("翻譯") { Controls = { t } };
     }
 
     // ---- 右鍵快捷程式 ----

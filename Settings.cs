@@ -41,6 +41,9 @@ public class Settings
     public Hotkey CaptureHotkey { get; set; } = new() { Win = true, Alt = true, Shift = false, Key = "S" };
     public string CaptureFolder { get; set; } = DefaultCaptureFolder;
     public int CaptureFontSize { get; set; } = 18;
+    public bool TranslateDoubleCopy { get; set; } = true;
+    public Hotkey TranslateHotkey { get; set; } = new() { Win = false, Ctrl = true, Alt = true, Shift = false, Key = "" };
+    public string TranslateTarget { get; set; } = "auto";
     public int? X { get; set; }
     public int? Y { get; set; }
     public List<Shortcut> Shortcuts { get; set; } = [];

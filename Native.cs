@@ -31,6 +31,15 @@ static class Native
             SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, NoSize | NoMove | NoActivate);
     }
 
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, int flags, IntPtr extra);
+
+    public static bool KeyDown(Keys k) => GetAsyncKeyState((int)k) < 0;
+
+    /// <summary>送出按鍵；按鍵由本程式送出後，本程式才有權把視窗帶到最前面。</summary>
+    public static void Tap(Keys k, bool up) => keybd_event((byte)k, 0, up ? 2 : 0, 0);
+
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, int modifiers, int vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
 
