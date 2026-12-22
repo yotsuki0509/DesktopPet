@@ -137,7 +137,7 @@ sealed class CaptureForm : Form
 }
 
 /// <summary>在截圖上畫框線、箭頭、文字；每次修改後自動存成 PNG。</summary>
-sealed class NoteForm : Form
+sealed class NoteForm : Form, IMessageFilter
 {
     enum Tool { Rect, Arrow, Text, Pen }
     sealed record Mark(Tool Kind, Color Color, float Width, Point A, Point B, Point[]? Points = null, string Text = "", float FontPx = 0);
@@ -179,6 +179,10 @@ sealed class NoteForm : Form
     Point moveFrom, editAt;
     bool moved;
     TextBox? editor;
+    Font? editorFont;
+    float editorFontPx;
+    double zoomStep;
+    float Zoom => (float)Math.Pow(2, zoomStep / 4);
 
     float Dpi => DeviceDpi / 96f;
     bool sideSpace; // 每張各自決定，預設不加，框多少就是多少
@@ -210,12 +214,17 @@ sealed class NoteForm : Form
         status.Resize += (_, _) => FitStatus();
         scroller.Resize += (_, _) => CenterCanvas();
 
-        canvas.Paint += (_, e) => Draw(e.Graphics, true);
+        canvas.Paint += (_, e) =>
+        {
+            e.Graphics.ScaleTransform(Zoom, Zoom);
+            Draw(e.Graphics, true);
+        };
         canvas.MouseDown += CanvasDown;
         canvas.MouseMove += CanvasMove;
         canvas.MouseUp += CanvasUp;
         saveTimer.Tick += (_, _) => { saveTimer.Stop(); Save(); };
         DpiChanged += (_, _) => ResizeCanvas();
+        Application.AddMessageFilter(this);
     }
 
     static string Unique(string path)
@@ -278,7 +287,11 @@ sealed class NoteForm : Form
         {
             cfg.CaptureFontSize = (int)size.SelectedItem!;
             cfg.Save();
-            if (editor != null) { editor.Font = new Font(FontName, FontPx, GraphicsUnit.Pixel); GrowEditor(); }
+            if (editor != null)
+            {
+                editorFontPx = FontPx;
+                LayoutEditor();
+            }
         };
         bar.Items.Add(size);
 
@@ -340,16 +353,59 @@ sealed class NoteForm : Form
 
     void ResizeCanvas()
     {
-        canvas.Size = CanvasSize;
+        var size = CanvasSize;
+        var scroll = scroller.AutoScrollPosition;
+        scroller.SuspendLayout();
+        scroller.AutoScrollPosition = Point.Empty;
+        canvas.Location = Point.Empty;
+        canvas.Size = new Size((int)Math.Ceiling(size.Width * Zoom), (int)Math.Ceiling(size.Height * Zoom));
+        scroller.ResumeLayout();
+        scroller.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
         CenterCanvas();
         canvas.Invalidate();
     }
 
-    /// <summary>截圖比視窗窄時置中（窄到工具列放不下的極小截圖才會發生）。</summary>
+    /// <summary>縮放後的截圖比視窗窄時水平置中。</summary>
     void CenterCanvas()
     {
         int free = scroller.ClientSize.Width - canvas.Width;
         canvas.Left = free > 0 ? free / 2 : scroller.AutoScrollPosition.X;
+    }
+
+    public bool PreFilterMessage(ref Message m)
+    {
+        const int WmMouseWheel = 0x020A, MkControl = 0x0008;
+        if (m.Msg != WmMouseWheel || ((long)m.WParam & MkControl) == 0 ||
+            Control.FromChildHandle(m.HWnd)?.FindForm() != this) return false;
+
+        long coords = (long)m.LParam;
+        var pointer = new Point((short)coords, (short)(coords >> 16));
+        var viewportPoint = scroller.PointToClient(pointer);
+        if (!scroller.ClientRectangle.Contains(viewportPoint)) return false;
+
+        if (draft == null && moving == null)
+        {
+            int delta = (short)((long)m.WParam >> 16);
+            ZoomAt(viewportPoint, delta);
+        }
+        return true;
+    }
+
+    void ZoomAt(Point viewportPoint, int delta)
+    {
+        double nextStep = Math.Clamp(zoomStep + delta / (double)SystemInformation.MouseWheelScrollDelta, -8, 8);
+        if (nextStep == zoomStep) return;
+
+        var size = CanvasSize;
+        float imageX = Math.Clamp((viewportPoint.X - canvas.Left) / Zoom, 0, size.Width);
+        float imageY = Math.Clamp((viewportPoint.Y - canvas.Top) / Zoom, 0, size.Height);
+        zoomStep = nextStep;
+        ResizeCanvas();
+        scroller.AutoScrollPosition = new Point(
+            Math.Max(0, (int)Math.Round(imageX * Zoom) - viewportPoint.X),
+            Math.Max(0, (int)Math.Round(imageY * Zoom) - viewportPoint.Y));
+        CenterCanvas();
+        LayoutEditor();
     }
 
     /// <summary>狀態文字依寬度換行，不截斷。</summary>
@@ -395,7 +451,13 @@ sealed class NoteForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { image.Dispose(); saveTimer.Dispose(); }
+        if (disposing)
+        {
+            Application.RemoveMessageFilter(this);
+            editorFont?.Dispose();
+            image.Dispose();
+            saveTimer.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -462,40 +524,44 @@ sealed class NoteForm : Form
 
     // ---- 滑鼠 ----
 
+    Point ImagePoint(Point viewPoint) => new((int)Math.Floor(viewPoint.X / Zoom), (int)Math.Floor(viewPoint.Y / Zoom));
+
     void CanvasDown(object? sender, MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
         if (editor != null) { CommitText(); if (tool == Tool.Text) return; }
-        if (HitText(e.Location) is { } hit) { moving = hit; moveFrom = e.Location; moved = false; return; }
+        var at = ImagePoint(e.Location);
+        if (HitText(at) is { } hit) { moving = hit; moveFrom = at; moved = false; return; }
         float w = 3 * Dpi;
         switch (tool)
         {
-            case Tool.Text: StartText(e.Location, null); break;
+            case Tool.Text: StartText(at, null); break;
             case Tool.Pen:
-                stroke = [e.Location];
-                draft = new Mark(Tool.Pen, color, w, e.Location, e.Location, [.. stroke]);
+                stroke = [at];
+                draft = new Mark(Tool.Pen, color, w, at, at, [.. stroke]);
                 break;
-            default: draft = new Mark(tool, color, w, e.Location, e.Location); break;
+            default: draft = new Mark(tool, color, w, at, at); break;
         }
     }
 
     void CanvasMove(object? sender, MouseEventArgs e)
     {
+        var at = ImagePoint(e.Location);
         if (moving != null) // 依按下時的狀態判斷，不看 e.Button，移出畫布外也不會斷
         {
-            var d = new Size(e.X - moveFrom.X, e.Y - moveFrom.Y);
-            if (!moved && Math.Abs(d.Width) + Math.Abs(d.Height) < 4) return;
+            var d = new Size(at.X - moveFrom.X, at.Y - moveFrom.Y);
+            if (!moved && (Math.Abs(d.Width) + Math.Abs(d.Height)) * Zoom < 4) return;
             if (!moved) { PushUndo(); moved = true; }
             int i = marks.FindIndex(x => ReferenceEquals(x, moving));
             moving = marks[i] = moving with { A = moving.A + d, B = moving.B + d };
-            moveFrom = e.Location;
+            moveFrom = at;
             canvas.Invalidate();
             return;
         }
-        canvas.Cursor = HitText(e.Location) != null ? Cursors.SizeAll : tool == Tool.Text ? Cursors.IBeam : Cursors.Cross;
+        canvas.Cursor = HitText(at) != null ? Cursors.SizeAll : tool == Tool.Text ? Cursors.IBeam : Cursors.Cross;
         if (draft == null) return;
-        if (stroke != null) { stroke.Add(e.Location); draft = draft with { Points = [.. stroke] }; }
-        else draft = draft with { B = e.Location };
+        if (stroke != null) { stroke.Add(at); draft = draft with { Points = [.. stroke] }; }
+        else draft = draft with { B = at };
         canvas.Invalidate();
     }
 
@@ -513,7 +579,7 @@ sealed class NoteForm : Form
         var d = draft;
         draft = null;
         stroke = null;
-        bool tiny = d.Kind == Tool.Pen ? d.Points!.Length < 2 : Math.Abs(d.B.X - d.A.X) + Math.Abs(d.B.Y - d.A.Y) < 4;
+        bool tiny = d.Kind == Tool.Pen ? d.Points!.Length < 2 : (Math.Abs(d.B.X - d.A.X) + Math.Abs(d.B.Y - d.A.Y)) * Zoom < 4;
         if (!tiny) { PushUndo(); marks.Add(d); Changed(); }
         canvas.Invalidate();
     }
@@ -524,6 +590,7 @@ sealed class NoteForm : Form
     {
         editing = existing;
         editAt = at;
+        editorFontPx = existing?.FontPx ?? FontPx;
         if (existing != null)
         {
             PushUndo();
@@ -533,12 +600,11 @@ sealed class NoteForm : Form
         editor = new TextBox
         {
             Multiline = true, AcceptsReturn = true, WordWrap = false, BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font(FontName, existing?.FontPx ?? FontPx, GraphicsUnit.Pixel),
             ForeColor = existing?.Color ?? color, BackColor = Color.White,
-            Text = existing?.Text.Replace("\n", "\r\n") ?? "", Location = at,
+            Text = existing?.Text.Replace("\n", "\r\n") ?? "",
         };
-        GrowEditor();
         var box = editor;
+        LayoutEditor();
         box.TextChanged += (_, _) => GrowEditor();
         box.KeyDown += (_, e) =>
         {
@@ -554,29 +620,43 @@ sealed class NoteForm : Form
         box.SelectionStart = box.Text.Length;
     }
 
+    void LayoutEditor()
+    {
+        if (editor == null) return;
+        var oldFont = editorFont;
+        editorFont = new Font(FontName, editorFontPx * Zoom, GraphicsUnit.Pixel);
+        editor.Font = editorFont;
+        oldFont?.Dispose();
+        editor.Location = new Point((int)Math.Round(editAt.X * Zoom), (int)Math.Round(editAt.Y * Zoom));
+        GrowEditor();
+    }
+
     void GrowEditor()
     {
         if (editor == null) return;
         var lines = editor.Lines.Length == 0 ? [""] : editor.Lines;
         int w = lines.Max(l => TextRenderer.MeasureText(l + "M", editor.Font).Width);
         int h = lines.Length * editor.Font.Height;
-        editor.Size = new Size(Math.Max(w + 12, (int)(160 * Dpi)), h + 10);
+        editor.Size = new Size(Math.Max(w + 12, (int)(160 * Dpi * Zoom)), h + 10);
     }
 
     void CommitText()
     {
         if (editor == null) return;
         var box = editor;
+        var font = editorFont;
         editor = null;
+        editorFont = null;
         var text = box.Text.Replace("\r\n", "\n").TrimEnd();
         if (text != "")
         {
             if (editing == null) PushUndo(); // 修改舊文字時，開始編輯前已記錄
-            marks.Add(new Mark(Tool.Text, box.ForeColor, 0, editAt, editAt, null, text, box.Font.Size));
+            marks.Add(new Mark(Tool.Text, box.ForeColor, 0, editAt, editAt, null, text, editorFontPx));
         }
         if (text != "" || editing != null) Changed();
         editing = null;
         box.Visible = false;
+        box.Disposed += (_, _) => font?.Dispose();
         BeginInvoke(() => { canvas.Controls.Remove(box); box.Dispose(); });
         canvas.Invalidate();
     }

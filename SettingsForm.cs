@@ -176,7 +176,7 @@ public class SettingsForm : Form
         var help = new Label
         {
             AutoSize = true, Margin = new Padding(3, 14, 3, 3), MaximumSize = new Size(LogicalToDeviceUnits(680), 0),
-            Text = "按快捷鍵或寵物右鍵選「截圖筆記」：拖曳選範圍（單擊＝整個螢幕），接著可以畫框線、箭頭、寫文字，"
+            Text = "按快捷鍵或寵物右鍵選「截圖筆記」：拖曳選範圍（單擊＝整個螢幕），接著可以畫框線、箭頭、寫文字。按住 Ctrl 並滾動滑鼠滾輪可縮放預覽。"
                 + "需要在旁邊寫筆記時，可按工具列的「右側留白」加一塊白底。截圖後會自動複製到剪貼簿；畫完標註要貼別處，按 Ctrl+C 複製含標註的版本。每次修改都會自動存成 PNG，依截圖日期放在各自的資料夾（例如 2026-12-17），檔名是截圖的日期時間。",
         };
         t.Controls.Add(help);
