@@ -85,10 +85,30 @@ static class TextRecognizer
         or >= '\uF900' and <= '\uFAFF' or >= '\uFE30' and <= '\uFE4F' or >= '\uFF00' and <= '\uFFEF';
 }
 
+/// <summary>點兩下選取整行（Windows 文字框預設只選一個中文字）。</summary>
+sealed class LineSelectTextBox : TextBox
+{
+    bool doubleClicked;
+
+    protected override void WndProc(ref Message m)
+    {
+        const int LButtonUp = 0x202, LButtonDblClk = 0x203;
+        base.WndProc(ref m);
+        if (m.Msg == LButtonDblClk) doubleClicked = true;
+        else if (m.Msg == LButtonUp && doubleClicked) // 放開時再選，避免被拖曳選取蓋掉
+        {
+            doubleClicked = false;
+            int line = GetLineFromCharIndex(SelectionStart);
+            var lines = Lines;
+            if (line < lines.Length) Select(GetFirstCharIndexFromLine(line), lines[line].Length);
+        }
+    }
+}
+
 /// <summary>文字辨識結果：可修改、可選取一部分複製。</summary>
 sealed class OcrTextForm : Form
 {
-    readonly TextBox box = new()
+    readonly LineSelectTextBox box = new()
     {
         Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, AcceptsReturn = true,
         Font = new Font("Microsoft JhengHei UI", 11f), AccessibleName = "辨識出的文字",
@@ -111,7 +131,7 @@ sealed class OcrTextForm : Form
         var hint = new Label
         {
             AutoSize = true, Margin = new Padding(3, 8, 3, 3),
-            Text = copied ? "已全部複製到剪貼簿；也可以選取其中一段按 Ctrl+C。" : "可以選取其中一段按 Ctrl+C，或按「全部複製」。",
+            Text = copied ? "已全部複製到剪貼簿；也可以選取其中一段（點兩下選整行）按 Ctrl+C。" : "可以選取其中一段（點兩下選整行）按 Ctrl+C，或按「全部複製」。",
         };
         copy.Click += async (_, _) =>
         {
