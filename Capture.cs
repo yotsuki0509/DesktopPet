@@ -306,8 +306,39 @@ sealed class NoteForm : Form, IMessageFilter
         bar.Items.Add(new ToolStripSeparator());
         AddButton("復原", "Ctrl+Z", Undo);
         AddButton("複製", "Ctrl+C，複製整張圖", Copy);
+        AddButton("文字辨識", "辨識截圖裡的文字，可以直接複製（Windows 內建，不連網）", RecognizeText);
         AddButton("開啟資料夾", "", OpenFolder);
         AddButton("刪除這張", "", Delete);
+    }
+
+    bool recognizing;
+
+    async void RecognizeText()
+    {
+        if (recognizing) return;
+        recognizing = true;
+        var before = status.Text;
+        status.Text = "辨識文字中…";
+        try
+        {
+            var text = (await TextRecognizer.RecognizeAsync(image)).Trim();
+            if (IsDisposed) return;
+            if (text == "") { status.Text = "沒有辨識到文字　" + before; return; }
+            bool copied = true;
+            try { Clipboard.SetText(text); } catch { copied = false; }
+            if (copied) status.Text = "已複製辨識出的文字（剪貼簿裡的圖已換成文字）　" + before.Replace("已複製到剪貼簿　", "");
+            else status.Text = before;
+            var f = new OcrTextForm(text, copied) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual };
+            f.Location = new Point(Left + Math.Max(0, (Width - f.Width) / 2), Top + Math.Max(0, (Height - f.Height) / 2));
+            f.Show(this); // 跟著這張截圖，截圖關掉時一起關
+        }
+        catch (InvalidOperationException ex) when (ex.Message == TextRecognizer.NoLanguage)
+        {
+            status.Text = before;
+            MessageBox.Show(this, ex.Message, "文字辨識");
+        }
+        catch (Exception ex) { if (!IsDisposed) status.Text = "文字辨識失敗：" + ex.Message; }
+        finally { recognizing = false; }
     }
 
     void AddButton(string text, string tip, Action click)
